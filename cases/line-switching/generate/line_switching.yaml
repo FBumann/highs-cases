@@ -1,0 +1,73 @@
+description: >-
+  DC optimal power flow in which every line may be switched off. With generous
+  line ratings, leaving every line on is optimal.
+
+dimensions:
+  bus: {dtype: str}
+  generator: {dtype: str}
+  line: {dtype: str}
+
+mappings:
+  generator:
+    bus: {dim: bus, description: the bus a generator sits on}
+  line:
+    line_from: {dim: bus, description: the bus a line leaves}
+    line_to: {dim: bus, description: the bus a line arrives at}
+
+parameters:
+  p_max: {dims: [generator], description: installed capacity}
+  marginal_cost: {dims: [generator], description: cost of one unit of output}
+  load: {dims: [bus], description: demand at each bus}
+  reference_angle: {dims: [bus], missing: absent, description: "the angle of the reference bus, given for that bus alone"}
+  susceptance: {dims: [line], description: flow per radian of angle difference}
+  rating: {dims: [line], description: most a line may carry in either direction}
+  angle_max: {dims: [], description: largest angle difference across a line in service}
+  angle_big_m: {dims: [], description: slack on the angle difference of a line that is off}
+
+variables:
+  p:
+    description: output of a generator
+    dims: [generator]
+    bounds: {lower: 0, upper: p_max}
+  theta:
+    description: voltage angle at a bus
+    dims: [bus]
+  flow:
+    description: power on a line, signed towards its `line_to` bus
+    dims: [line]
+  on:
+    description: is this line in service?
+    dims: [line]
+    domain: binary
+
+constraints:
+  nodal_balance:
+    dims: [bus]
+    expression: >-
+      sum(p, over=generator, by=generator[bus])
+      + sum(flow, over=line, by=line[line_to])
+      - sum(flow, over=line, by=line[line_from])
+      == load
+  reference_bus: {dims: [bus], where: reference_angle, expression: theta == reference_angle}
+  rating_upper: {dims: [line], expression: flow - rating * on <= 0}
+  rating_lower: {dims: [line], expression: flow + rating * on >= 0}
+  ohm_upper:
+    dims: [line]
+    expression: >-
+      flow - susceptance * at(theta, by=line[line_from]) + susceptance * at(theta, by=line[line_to])
+      + susceptance * angle_big_m * on <= susceptance * angle_big_m
+  ohm_lower:
+    dims: [line]
+    expression: >-
+      flow - susceptance * at(theta, by=line[line_from]) + susceptance * at(theta, by=line[line_to])
+      - susceptance * angle_big_m * on >= -susceptance * angle_big_m
+  angle_upper:
+    dims: [line]
+    expression: at(theta, by=line[line_from]) - at(theta, by=line[line_to]) + (angle_big_m - angle_max) * on <= angle_big_m
+  angle_lower:
+    dims: [line]
+    expression: at(theta, by=line[line_from]) - at(theta, by=line[line_to]) - (angle_big_m - angle_max) * on >= -angle_big_m
+
+objective:
+  sense: minimize
+  expression: sum(p * marginal_cost)
